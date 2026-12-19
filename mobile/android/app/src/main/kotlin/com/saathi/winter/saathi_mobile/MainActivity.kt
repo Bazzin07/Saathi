@@ -36,7 +36,7 @@ class MainActivity : FlutterActivity() {
     @Volatile private var resumed = false
     private var recognizer: SpeechRecognizer? = null
     private var replyPlayer: MediaPlayer? = null
-    private var installedSwitchModels = false
+    private val voiceSetup by lazy { OfflineVoiceSetup(this) }
     private val micRequest = 4721
     private fun isVisibleAndUnlocked() =
         resumed && getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
@@ -60,6 +60,12 @@ class MainActivity : FlutterActivity() {
 
     private fun handleSpeech(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "installRecognition" -> {
+                if (!isVisibleAndUnlocked() || active != null) {
+                    return result.error("busy", "Open Saathi and pause voice to set up a language.", null)
+                }
+                return voiceSetup.install(call.arguments as? String, result)
+            }
             "stop" -> {
                 cancelTurn()
                 return result.success(null)
@@ -167,8 +173,8 @@ class MainActivity : FlutterActivity() {
                 override fun onError(error: Int) = finish(turn, when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "no_match"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "permission"
-                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "unavailable"
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "language_unavailable"
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "language_unsupported"
                     else -> "failed"
                 })
 
@@ -184,13 +190,7 @@ class MainActivity : FlutterActivity() {
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, turn.locale)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            }
-            startRecognition(turn, engine, intent)
+            startRecognition(turn, engine, offlineRecognitionIntent(turn.locale))
         } catch (_: RuntimeException) {
             permissionFor = null
             finish(turn, "unavailable")
@@ -198,27 +198,32 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun startRecognition(turn: Turn, engine: SpeechRecognizer, intent: Intent) {
-        if (!turn.multilingual || Build.VERSION.SDK_INT < 34) {
-            engine.startListening(intent)
-            return
-        }
-        val languages = arrayListOf("en-IN", "hi-IN")
         var started = false
-        fun start(canSwitch: Boolean) {
+        fun start(support: RecognitionSupport? = null) {
             if (started || active !== turn) return
             if (!isVisibleAndUnlocked()) {
                 finish(turn, "cancelled")
                 return
             }
             started = true
-            if (canSwitch) {
-                intent.putExtra(
-                    RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
-                    RecognizerIntent.LANGUAGE_SWITCH_BALANCED,
-                )
-                intent.putStringArrayListExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, languages,
-                )
+            if (support != null) {
+                val installed = support.installedOnDeviceLanguages
+                if (turn.locale !in installed) {
+                    val missing = when {
+                        turn.locale in support.pendingOnDeviceLanguages -> "language_pending"
+                        turn.locale in support.supportedOnDeviceLanguages || installed.isNotEmpty() -> "language_unavailable"
+                        else -> null
+                    }
+                    if (missing != null) return finish(turn, missing)
+                }
+                if (Build.VERSION.SDK_INT >= 34 && turn.multilingual &&
+                    "en-IN" in installed && "hi-IN" in installed
+                ) {
+                    intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                    intent.putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, arrayListOf("en-IN", "hi-IN"),
+                    )
+                }
             }
             try {
                 engine.startListening(intent)
@@ -226,24 +231,24 @@ class MainActivity : FlutterActivity() {
                 finish(turn, "unavailable")
             }
         }
-        if (installedSwitchModels) {
-            start(true)
-            return
-        }
-        // Older or incomplete offline engines can still use the selected locale.
-        main.postDelayed({ start(false) }, 700)
+        // Older recognizers and ambiguous checks receive one attempt in the selected offline locale.
+        if (Build.VERSION.SDK_INT < 33) return start()
+        main.postDelayed({ start() }, 700)
         try {
             engine.checkRecognitionSupport(intent, mainExecutor, object : RecognitionSupportCallback {
-                override fun onSupportResult(support: RecognitionSupport) {
-                    if (active !== turn) return
-                    installedSwitchModels = support.installedOnDeviceLanguages.containsAll(languages)
-                    start(installedSwitchModels)
-                }
+                override fun onSupportResult(support: RecognitionSupport) = start(support)
 
-                override fun onError(error: Int) = start(false)
+                override fun onError(error: Int) {
+                    if (started || active !== turn) return
+                    when (error) {
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> finish(turn, "language_unavailable")
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> finish(turn, "language_unsupported")
+                        else -> start()
+                    }
+                }
             })
         } catch (_: RuntimeException) {
-            start(false)
+            start()
         }
     }
 
@@ -301,6 +306,7 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         cancelTurn()
+        voiceSetup.close()
         channel?.setMethodCallHandler(null)
         channel = null
         super.cleanUpFlutterEngine(flutterEngine)

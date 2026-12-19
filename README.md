@@ -1,8 +1,8 @@
 # Saathi
 
-Saathi is a winter voice companion for older adults in Srinagar. It supports English, Hindi and Hinglish. Tap the microphone once to start a conversation, then ask follow-up questions as Saathi returns to listening after each reply. The interface also supports typing, captions and replay.
+Saathi is a voice-first winter companion for older adults across India. The Android and web preview supports English, Hindi and Hinglish replies, with captions, replay and typed conversation. Tap the microphone once and keep asking follow-up questions while your device’s recognition is available.
 
-Ask about the weather to see a card with temperature, feels-like temperature, wind and timestamps. Saathi can also guide you to hospital appointment pages, grocery services, district weather advisories and the published power schedule. Appointments and purchases are completed with the provider. Live outage and restoration times require a verified feed.
+The current weather preview covers Srinagar. It shows temperature, feels-like temperature, wind and timestamps. The app also links to the government appointment portal, the SKIMS outpatient schedule, grocery services, district weather advisories and a published power schedule. Providers handle bookings and purchases today. Location-aware hospital discovery, in-app booking, family alerts and wider weather coverage are planned.
 
 ## Architecture
 
@@ -32,7 +32,7 @@ The conversation controller coordinates specialized handlers through determinist
 
 | Handler | Responsibility |
 | --- | --- |
-| Voice and session | Use device recognition, select the reply language, play approved audio, return to listening and handle stop or end. |
+| Voice and session | Use device recognition, select the reply language, play approved audio, rearm the microphone and keep the conversation open when capture needs recovery. |
 | Weather | Fetch and validate current Srinagar model estimates. Tie the spoken values and card to the same snapshot. |
 | Appointments | Guide users to the government appointment portal or the SKIMS outpatient schedule. |
 | Shopping | Open grocery services where the user can check availability and place an order. |
@@ -52,7 +52,7 @@ cd ..
 python3 -m backend.local --port 8766 --web-root mobile/build/web
 ```
 
-Open [the local preview](http://127.0.0.1:8766/). Chrome voice input uses an installed recognition language. An Android debug build can reach the local backend through `adb reverse tcp:8766 tcp:8766`. Typed input requires no microphone access.
+Open [the local preview](http://127.0.0.1:8766/). Chrome voice input uses an installed recognition language. On Android, open **Voice settings → Set up Hindi voice** or **Set up English voice** to request an offline language pack. Automatic switching requires Android 14 or later, an on-device recognizer that supports switching, and both Indian English and Hindi packs. If voice pauses, keep typing or choose **Resume voice** in the same chat. An Android debug build can reach the local backend through `adb reverse tcp:8766 tcp:8766`. Typed input requires no microphone access.
 
 For optional spoken replies, set `SARVAM_API_KEY` in the server environment and add `--sarvam-replies 5` to allow up to five synthesis attempts for that server run. Hosted playback requires curl 8.4 or later.
 

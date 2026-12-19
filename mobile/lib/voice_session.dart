@@ -43,6 +43,7 @@ final class VoiceSession {
     required this.greeting,
     required this.onTurn,
     required this.onChanged,
+    this.captureLocale,
     this.waitingAcknowledgement,
     this.errorCode,
     this.retryPlaybackOnNewTurn = false,
@@ -57,6 +58,7 @@ final class VoiceSession {
   final Future<void> Function(String text, String locale) speak;
   final Future<void> Function() stop;
   final String Function() locale, idlePrompt, greeting;
+  final String Function()? captureLocale;
   final FutureOr<String> Function(String text) onTurn;
   final void Function() onChanged;
   final String? Function()? waitingAcknowledgement;
@@ -75,6 +77,16 @@ final class VoiceSession {
   bool get playbackUnavailable => _failedPlaybackLocale == locale();
   bool get active => conversationId != null;
   bool get running => phase != VoicePhase.off;
+  bool get recovering => phase == VoicePhase.editing && failure != null;
+
+  static const _recoverableCaptureErrors = {
+    'busy',
+    'failed',
+    'language_pending',
+    'language_unavailable',
+    'language_unsupported',
+    'unavailable',
+  };
   int _nextId = 0, _generation = 0;
   Timer? _idle, _retry, _acknowledgementTimer;
   bool _prompted = false;
@@ -168,16 +180,17 @@ final class VoiceSession {
     }
 
     final waitingForWake = !active;
+    final inputLocale = captureLocale?.call() ?? locale();
     String? command;
     var captureOpen = true;
     var heardSpeech = false;
     try {
       if (waitingForWake) {
-        final wake = await detectWake(locale());
+        final wake = await detectWake(inputLocale);
         command = wake?.firstCommand.trim();
       } else {
         final heard = (await listen(
-          locale(),
+          inputLocale,
           onSpeechStart: () {
             if (!captureOpen || generation != _generation) return;
             heardSpeech = true;
@@ -193,7 +206,13 @@ final class VoiceSession {
       if (generation != _generation) return;
       final code = errorCode?.call(error) ?? 'unavailable';
       if (code != 'no_match') {
-        end(code);
+        if (active && _recoverableCaptureErrors.contains(code)) {
+          _invalidate();
+          failure = code;
+          _setPhase(VoicePhase.editing);
+        } else {
+          end(code);
+        }
         return;
       }
     } finally {

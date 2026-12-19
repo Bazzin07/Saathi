@@ -93,6 +93,15 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
   bool _tearingDown = false;
   bool _hadLiveConversation = false;
   bool _installingRecognition = false;
+  bool get _androidCapture =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  Language get _captureLanguage =>
+      _androidCapture ? _preferredLanguage : _replyLanguage;
+  bool get _canSetUpRecognition =>
+      _foreground &&
+      !_installingRecognition &&
+      _audio == _Audio.idle &&
+      (!_voice.running || _voice.recovering);
   late final _voice = VoiceSession(
     detectWake: (locale) async =>
         WakeDetection.fromTranscript(await _listen(locale)),
@@ -101,6 +110,7 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
     stop: _stopAudio,
     retryPlaybackOnNewTurn: true,
     locale: () => _replyLanguage.speechLocale,
+    captureLocale: () => _captureLanguage.speechLocale,
     idlePrompt: () => ReplyLine.idle.name,
     greeting: () => ReplyLine.listening.name,
     onTurn: (text) async {
@@ -268,6 +278,15 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
 
   void _switch(Language language) {
     if (language == _preferredLanguage && language == _replyLanguage) return;
+    if (_voice.active && _voice.failure != null) {
+      _voice.pauseForInput();
+      setState(() {
+        _preferredLanguage = language;
+        _conversationLanguage = language;
+        _status = _phaseStatus;
+      });
+      return;
+    }
     final hadMessages = _history.isNotEmpty;
     setState(() {
       _stop();
@@ -467,7 +486,11 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
     _hosted.preparePlayback();
     if (_voice.active) {
       if (_voice.phase == VoicePhase.speaking) {
-        _voice.resumeListening();
+        if (_voice.failure == null) {
+          _voice.resumeListening();
+        } else {
+          _voice.pauseForInput();
+        }
       } else {
         _voice.reply(_spokenReply);
       }
@@ -504,7 +527,7 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
     if (previous == mode) return;
     final generation = _generation;
     final listening = mode == _Audio.listening;
-    final locale = _replyLanguage.speechLocale;
+    final locale = (listening ? _captureLanguage : _replyLanguage).speechLocale;
     setState(() {
       _audio = mode;
       if (listening) {
@@ -561,6 +584,21 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
       'Microphone permission is off. You can type instead.',
       'माइक की अनुमति नहीं है। आप लिख सकते हैं।',
       'Mic ki permission nahi hai. Aap type kar sakte hain.',
+    ),
+    'language_unavailable' => _label(
+      'This voice language needs setup. You can keep typing here.',
+      'इस भाषा का माइक सेट करें। आप यहीं लिख सकते हैं।',
+      'Is language ka mic set karein. Aap yahin type kar sakte hain.',
+    ),
+    'language_pending' => _label(
+      'Voice setup is pending. Keep typing or check again in Voice settings.',
+      'माइक अभी तैयार हो रहा है। लिखें या आवाज़ की सेटिंग में फिर जाँचें।',
+      'Mic abhi tayyar ho raha hai. Type karein ya Voice settings mein check karein.',
+    ),
+    'language_unsupported' => _label(
+      'Offline voice is unavailable for this language. Choose another language or type.',
+      'इस भाषा में ऑफ़लाइन माइक उपलब्ध नहीं है। भाषा बदलें या लिखें।',
+      'Is language mein offline mic nahi hai. Language badlein ya type karein.',
     ),
     'no_match' => _label(
       'I didn’t catch that. Try again or type.',
@@ -626,6 +664,7 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
               'Audio तैयार हो रहा है…',
             );
     }
+    if (_voice.recovering) return _status ?? _phaseStatus;
     if (_voice.phase == VoicePhase.editing && _status == null) {
       return _label(
         'Voice paused while you type.',
@@ -1043,13 +1082,17 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
               if (value == 'wake') {
                 unawaited(_startVoice(waitForPhrase: true));
               } else if (value == 'setup') {
-                unawaited(_installRecognition());
+                unawaited(_installRecognition(_replyLanguage));
+              } else if (value == 'setupHindi') {
+                unawaited(_installRecognition(Language.hindi));
+              } else if (value == 'setupEnglish') {
+                unawaited(_installRecognition(Language.english));
               } else {
                 setState(() => _autoSpeak = !_autoSpeak);
               }
             },
             itemBuilder: (_) => [
-              if (kIsWeb && !_voice.running && !_installingRecognition)
+              if (kIsWeb && _canSetUpRecognition)
                 PopupMenuItem(
                   value: 'setup',
                   child: Text(
@@ -1060,6 +1103,28 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+              if (_androidCapture && _canSetUpRecognition) ...[
+                PopupMenuItem(
+                  value: 'setupHindi',
+                  child: Text(
+                    _label(
+                      'Set up Hindi voice',
+                      'हिंदी माइक सेट करें',
+                      'Hindi mic set karein',
+                    ),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'setupEnglish',
+                  child: Text(
+                    _label(
+                      'Set up English voice',
+                      'अंग्रेज़ी माइक सेट करें',
+                      'English mic set karein',
+                    ),
+                  ),
+                ),
+              ],
               if (!_voice.running && !_hasDraft)
                 PopupMenuItem(
                   value: 'wake',
@@ -1089,10 +1154,10 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _installRecognition() async {
-    if (_installingRecognition || _voice.running) return;
+  Future<void> _installRecognition(Language language) async {
+    if (!_canSetUpRecognition) return;
     final epoch = _visibilityEpoch;
-    final language = _replyLanguage;
+    final conversationId = _voice.conversationId;
     setState(() {
       _installingRecognition = true;
       _status = _label(
@@ -1101,28 +1166,39 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
         '${language.displayName} की voice तैयार हो रही है…',
       );
     });
-    bool ready;
+    var ready = false;
+    String? setupError;
     try {
       ready = await _speech
           .installLocalRecognition(language.speechLocale)
           .timeout(const Duration(seconds: 75));
+    } on PlatformException catch (error) {
+      setupError = error.code;
     } on Object {
-      ready = false;
+      // The recognizer can be unavailable or reach its setup deadline.
     }
     if (!mounted) return;
     setState(() {
       _installingRecognition = false;
-      if (!_visibleIn(epoch) || _replyLanguage != language) return;
+      if (!_visibleIn(epoch) || _voice.conversationId != conversationId) return;
       _status = ready
-          ? _label(
-              'Voice input is ready. Tap the microphone.',
-              'आवाज़ तैयार है। माइक दबाएँ।',
-              'Voice तैयार है। Mic दबाएँ।',
-            )
+          ? (conversationId == null
+                ? _label(
+                    'Voice is ready. Tap the microphone.',
+                    'माइक तैयार है। माइक दबाएँ।',
+                    'Mic tayyar hai. Mic dabayein.',
+                  )
+                : _label(
+                    'Voice is ready. Choose Resume voice.',
+                    'माइक तैयार है। फिर से बोलें चुनें।',
+                    'Mic tayyar hai. Resume voice chunein.',
+                  ))
+          : setupError != null
+          ? _speechError(setupError, true)
           : _label(
               'Offline voice setup didn’t finish. Try again or type here.',
-              'ऑफ़लाइन आवाज़ तैयार नहीं हुई। दोबारा कोशिश करें या लिखें।',
-              'Offline voice तैयार नहीं हुई। फिर कोशिश करें या लिखें।',
+              'ऑफ़लाइन माइक तैयार नहीं हुआ। फिर कोशिश करें या लिखें।',
+              'Offline mic tayyar nahi hua. Phir try karein ya type karein.',
             );
     });
   }
@@ -1329,6 +1405,18 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
                 ),
               ),
             ),
+          if (_voice.recovering)
+            TextButton(
+              key: const Key('resumeVoice'),
+              onPressed: _installingRecognition ? null : _voice.resumeListening,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                foregroundColor: glacier,
+              ),
+              child: Text(
+                _label('Resume voice', 'फिर से बोलें', 'Phir se bolein'),
+              ),
+            ),
           SnowTrim(
             wide: true,
             child: FrostedComposer(
@@ -1343,7 +1431,7 @@ class _ChatState extends State<_Chat> with WidgetsBindingObserver {
                       tooltip: label,
                       onPressed: replaying
                           ? _replay
-                          : _installingRecognition
+                          : _installingRecognition && !recording
                           ? null
                           : dictates
                           ? () => _toggle(_Audio.listening)

@@ -68,5 +68,6 @@ class SaathiSpeech {
     return channel.invokeMethod<void>('stop');
   }
 
-  Future<bool> installLocalRecognition(String locale) async => false;
+  Future<bool> installLocalRecognition(String locale) async =>
+      await channel.invokeMethod<bool>('installRecognition', locale) ?? false;
 }
