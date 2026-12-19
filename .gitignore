@@ -1,0 +1,27 @@
+# Local credentials, machine configuration and captures
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+local.properties
+key.properties
+.runtime/
+recordings/
+*.sqlite*
+.DS_Store
+
+# Generated outputs
+.dart_tool/
+.flutter-plugins*
+.gradle/
+.kotlin/
+.idea/
+*.iml
+build/
+__pycache__/
+*.py[cod]
+.venv/
+**/GeneratedPluginRegistrant.java
