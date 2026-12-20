@@ -10,6 +10,7 @@ import 'language.dart';
 import 'speech_platform.dart';
 
 const _maxWaveBytes = 964096;
+const _maxCachedClips = 12;
 
 /// Fetches approved reply audio from the local Saathi backend and plays it in memory.
 final class HostedSpeech {
@@ -29,8 +30,8 @@ final class HostedSpeech {
   final http.Client Function() _createClient;
   final _platform = const SaathiSpeech();
   Completer<void>? _abort;
-  ({ReplyLine line, Language language, String? snapshot, Uint8List bytes})?
-  _last;
+  final _cache =
+      <({ReplyLine line, Language language, String? snapshot}), Uint8List>{};
 
   static Uri? _loopback(Uri? origin) {
     if (origin == null ||
@@ -38,7 +39,11 @@ final class HostedSpeech {
         origin.scheme != 'http') {
       return null;
     }
-    return const {'127.0.0.1', 'localhost'}.contains(origin.host)
+    return {
+          '127.0.0.1',
+          'localhost',
+          if (!kIsWeb) '10.0.2.2',
+        }.contains(origin.host)
         ? origin
         : null;
   }
@@ -49,7 +54,7 @@ final class HostedSpeech {
   Future<void> stop({bool clear = false}) {
     final current = _abort;
     _abort = null;
-    if (clear) _last = null;
+    if (clear) _cache.clear();
     current?.complete();
     return _platform.stop();
   }
@@ -66,21 +71,16 @@ final class HostedSpeech {
     if (_abort != null) throw StateError('Reply playback is already active');
     final current = Completer<void>();
     _abort = current;
+    final key = (line: line, language: language, snapshot: snapshot);
     try {
-      final saved = _last;
+      final saved = _cache.remove(key);
       final audio =
-          saved?.line == line &&
-              saved?.language == language &&
-              saved?.snapshot == snapshot
-          ? saved!.bytes
-          : await _fetch(endpoint, line, language, snapshot, current);
+          saved ?? await _fetch(endpoint, line, language, snapshot, current);
       if (!identical(_abort, current)) return;
-      _last = (
-        line: line,
-        language: language,
-        snapshot: snapshot,
-        bytes: audio,
-      );
+      _cache[key] = audio;
+      while (_cache.length > _maxCachedClips) {
+        _cache.remove(_cache.keys.first);
+      }
       await _platform.playReplyAudio(
         audio,
         onPlaybackStart: onPlaybackStart == null

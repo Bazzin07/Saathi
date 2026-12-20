@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="demo_reminder_channel">Saathi demo reminders</string>
+    <string name="demo_reminder_title">Saathi reminder</string>
+    <string name="demo_reminder_body">Open Saathi to review your reminder.</string>
+</resources>

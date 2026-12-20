@@ -6,6 +6,8 @@ external JSPromise<JSString?> _listen(
   JSString locale,
   JSFunction? onSpeechStart,
 );
+@JS('saathiOfflineSpeech.speak')
+external JSPromise<JSAny?> _speak(JSString text, JSString locale);
 @JS('saathiOfflineSpeech.stop')
 external void _stop();
 @JS('saathiOfflineSpeech.prepareReply')
@@ -26,6 +28,14 @@ class SaathiSpeech {
     void Function()? onSpeechStart,
     bool multilingual = false,
   }) async => (await _listen(locale.toJS, onSpeechStart?.toJS).toDart)?.toDart;
+  Future<void> speak(
+    String text,
+    String locale, {
+    void Function()? onPlaybackStart,
+  }) async {
+    await _speak(text.toJS, locale.toJS).toDart;
+  }
+
   Future<void> stop() async => _stop();
   void prepareReplyPlayback() => _prepareReply();
   Future<void> playReplyAudio(

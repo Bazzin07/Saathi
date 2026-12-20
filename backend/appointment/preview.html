@@ -24,12 +24,20 @@ input { width: 100%; box-sizing: border-box; }
 <select id="language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="hinglish">Hinglish</option></select>
 <button id="mic">Start voice</button> <button id="setup">Set up offline speech</button> <button id="end" disabled>End</button>
 <p id="voice-state" role="status" hidden></p>
-<p id="reply" role="status">Tell Saathi where you’d like an appointment.</p>
+<p id="reply" role="status">Ask Saathi to find hospitals or help with an appointment.</p>
 <button id="confirm" hidden>Confirm appointment</button>
 <button id="status">Check booking status</button>
 </section>
+<form id="directory" hidden>
+<label for="locality">City, district, or six-digit PIN</label>
+<input id="locality" maxlength="64" autocomplete="off" required>
+<p>Saathi sends the selected locality to the configured SearXNG search service in the query shown below.</p>
+<p id="query"></p>
+<button>Search for hospitals</button>
+</form>
+<ul id="sources" aria-label="Hospital search sources" hidden></ul>
 <form id="chat">
-<label for="message">Appointment request</label>
+<label for="message">Message</label>
 <input id="message" maxlength="500" required>
 <button>Send</button>
 </form>

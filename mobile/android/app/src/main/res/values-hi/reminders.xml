@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="demo_reminder_channel">साथी डेमो सूचनाएँ</string>
+    <string name="demo_reminder_title">साथी की सूचना</string>
+    <string name="demo_reminder_body">अपनी सूचना देखने के लिए साथी खोलें।</string>
+</resources>

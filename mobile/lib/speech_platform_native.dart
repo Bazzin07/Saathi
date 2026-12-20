@@ -51,6 +51,22 @@ class SaathiSpeech {
     });
   });
 
+  Future<void> speak(
+    String text,
+    String locale, {
+    void Function()? onPlaybackStart,
+  }) {
+    return _withStart(
+      'playbackStarted',
+      onPlaybackStart,
+      (id) => channel.invokeMethod<void>('speak', {
+        'activityId': ?id,
+        'text': text,
+        'locale': locale,
+      }),
+    );
+  }
+
   void prepareReplyPlayback() {}
 
   Future<void> playReplyAudio(

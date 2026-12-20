@@ -1,0 +1,10 @@
+name: saathi-search
+services:
+  searxng:
+    image: docker.io/searxng/searxng@sha256:fef6fc765bbf465797b1aa22373b0f034ed2b92943f39ded6d91ab6a7704b84d
+    ports:
+      - "127.0.0.1:8888:8080"
+    environment:
+      SEARXNG_SECRET: "${SAATHI_SEARXNG_SECRET:?Set a local instance secret}"
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro

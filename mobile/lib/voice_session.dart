@@ -43,10 +43,12 @@ final class VoiceSession {
     required this.greeting,
     required this.onTurn,
     required this.onChanged,
+    this.onUnfinishedCorrection,
     this.captureLocale,
     this.waitingAcknowledgement,
     this.errorCode,
     this.retryPlaybackOnNewTurn = false,
+    this.joinFragments = false,
   });
 
   final Future<WakeDetection?> Function(String locale) detectWake;
@@ -61,14 +63,34 @@ final class VoiceSession {
   final String Function()? captureLocale;
   final FutureOr<String> Function(String text) onTurn;
   final void Function() onChanged;
+  final void Function()? onUnfinishedCorrection;
   final String? Function()? waitingAcknowledgement;
   final String Function(Object error)? errorCode;
   final bool retryPlaybackOnNewTurn;
+  final bool joinFragments;
+  String? _fragment;
+  static final _unfinished = RegExp(
+    r"^(?:mujhe|mujhe batao|mere|i want|can you|tell me about|मुझे|मुझे बताओ|मेरे|क्या मैं|आज खाने में|खाने में)$",
+    caseSensitive: false,
+  );
+  static final _interrupt = RegExp(
+    r'^(?:रुको|ruko|stop speaking)[.!?।]?$',
+    caseSensitive: false,
+  );
 
   static final _end = RegExp(
     r'^(?:bas (?:sa?athi|saath hi)|बस (?:साथी|साथ ही)|end conversation|बात खत्म)[.!?।]?$',
     caseSensitive: false,
   );
+  static final _slotMention = RegExp(
+    r'\b(?:monday|tuesday|somvaar|somwar|mangalvaar|mangalwar|10|11|21|22)\b|सोमवार|मंगलवार|[०-९]',
+    caseSensitive: false,
+  );
+  static final _unfinishedCorrection = RegExp(
+    r'\s(?:no|nahi|nahin|नहीं|i mean|mera matlab|मेरा मतलब)[\s,.:!?।…]*$',
+    caseSensitive: false,
+  );
+
   VoicePhase phase = VoicePhase.off;
   int? conversationId;
   int turnCount = 0;
@@ -95,20 +117,26 @@ final class VoiceSession {
   void start({bool waitForPhrase = false}) =>
       _start(waitForPhrase: waitForPhrase);
 
-  void _start({bool waitForPhrase = false}) {
+  /// The caller has verified foreground access and reloaded private state.
+  void resumeFromPublic(int id) {
+    if (id >= 0) throw ArgumentError.value(id, 'id');
+    _start(publicId: id);
+  }
+
+  void _start({bool waitForPhrase = false, int? publicId}) {
     if (running) return;
     failure = null;
     _failedPlaybackLocale = null;
     _prompted = false;
-    if (!waitForPhrase) _activate();
+    if (!waitForPhrase) _activate(publicId);
     _setPhase(
       waitForPhrase ? VoicePhase.waitingForPhrase : VoicePhase.listening,
     );
     unawaited(_capture(_generation, first: true));
   }
 
-  void _activate() {
-    conversationId = ++_nextId;
+  void _activate([int? publicId]) {
+    conversationId = publicId ?? ++_nextId;
     turnCount = 0;
   }
 
@@ -118,6 +146,7 @@ final class VoiceSession {
   }
 
   void _invalidate() {
+    _fragment = null;
     _generation++;
     _idle?.cancel();
     _retry?.cancel();
@@ -206,7 +235,8 @@ final class VoiceSession {
       if (generation != _generation) return;
       final code = errorCode?.call(error) ?? 'unavailable';
       if (code != 'no_match') {
-        if (active && _recoverableCaptureErrors.contains(code)) {
+        if ((active && _recoverableCaptureErrors.contains(code)) ||
+            ((conversationId ?? 0) < 0 && code == 'permission')) {
           _invalidate();
           failure = code;
           _setPhase(VoicePhase.editing);
@@ -234,8 +264,28 @@ final class VoiceSession {
       end();
       return;
     }
+    if (_interrupt.hasMatch(command)) {
+      _fragment = null;
+      unawaited(_capture(generation, first: true));
+      return;
+    }
+    if (joinFragments && _fragment == null && _unfinished.hasMatch(command)) {
+      _fragment = command;
+      unawaited(_capture(generation, first: true));
+      return;
+    }
+    if (_fragment != null) {
+      command = '$_fragment $command';
+      _fragment = null;
+    }
     if (command.isEmpty) {
       await _play(generation, greeting());
+      return;
+    }
+    if (_slotMention.hasMatch(command) &&
+        _unfinishedCorrection.hasMatch(command)) {
+      onUnfinishedCorrection?.call();
+      await _capture(generation, first: true);
       return;
     }
     turnCount++;

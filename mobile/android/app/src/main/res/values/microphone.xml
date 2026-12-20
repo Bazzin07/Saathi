@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="microphone_channel">Saathi microphone</string>
+    <string name="microphone_title">Saathi microphone</string>
+    <string name="microphone_stop">Stop</string>
+    <string name="microphone_paused">Hands-free is paused while Saathi is open</string>
+</resources>

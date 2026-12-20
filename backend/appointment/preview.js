@@ -5,6 +5,11 @@ const reply = byId('reply');
 const voiceState = byId('voice-state');
 const setup = byId('setup');
 const language = byId('language');
+const directory = byId('directory');
+const locality = byId('locality');
+const sources = byId('sources');
+const directoryStates = new Set(['directoryLocality', 'directoryEmpty', 'directoryResults',
+  'directoryUnavailable', 'directoryDisabled']);
 const speechLocale = () => language.value === 'en' ? 'en-IN' : 'hi-IN';
 
 const questions = {
@@ -52,6 +57,22 @@ async function open(version) {
 function show(result) {
   review = result.state === 'review' ? result : undefined;
   approval.hidden = !review;
+  directory.hidden = !directoryStates.has(result.state);
+  sources.replaceChildren();
+  sources.hidden = true;
+  if (result.state === 'directoryResults') {
+    for (const entry of result.sources) {
+      const item = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = entry.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = entry.title;
+      item.append(link, ` (${entry.publisher})`);
+      sources.append(item);
+    }
+    sources.hidden = false;
+  }
   const quote = review?.quote ?? result.receipt?.quote;
   const details = quote && `${quote.site}\n${quote.department}\n${quote.start}\nFee: ${quote.fee}`;
   if (result.state === 'clarify') {
@@ -59,6 +80,12 @@ function show(result) {
     return;
   }
   reply.textContent = result.message || ({
+    directoryLocality: 'Enter a city, district, or six-digit PIN to find hospital sources.',
+    directoryResults: `Hospital search matches for ${result.locality}. Checked ${result.checkedAt?.slice(0, 10)} UTC. Check each source for the campus and services.`,
+    directoryEmpty: `I couldn’t find source links for ${result.locality}. Try the nearby city or a PIN.`,
+    directoryUnavailable: 'Hospital search is temporarily unavailable.',
+    directoryDisabled: 'Hospital web search needs to be enabled on the local server.',
+    bookingDisabled: 'Appointments are unavailable in this discovery preview.',
     review: `Review this appointment before confirming.\n${details}`,
     confirmed: `Appointment confirmed.\n${details}\nBooking reference: ${result.receipt?.reference}`,
     pending: 'The booking outcome is pending. Check its status before trying again.',
@@ -101,6 +128,8 @@ function end() {
   byId('mic').disabled = false;
   byId('end').disabled = true;
   byId('message').value = '';
+  locality.value = '';
+  byId('query').textContent = '';
   const id = session;
   session = undefined;
   if (id) void request('end', {session: id}, true).catch(() => {});
@@ -114,6 +143,14 @@ byId('chat').onsubmit = event => {
   speech.stop();
   void perform('turn', {text: message.value});
   message.value = '';
+};
+locality.oninput = () => {
+  const value = locality.value.trim().normalize('NFKC').replace(/ +/g, ' ');
+  byId('query').textContent = value ? `hospitals in ${value} India` : '';
+};
+directory.onsubmit = event => {
+  event.preventDefault();
+  if (!directory.hidden) void perform('discover', {locality: locality.value});
 };
 approval.onclick = () => { if (review) void perform('approve', {review: review.id}); };
 byId('status').onclick = () => void perform('status');
@@ -153,7 +190,7 @@ byId('mic').onclick = async () => {
       indicateVoice('');
       if (!text) break;
       await perform('turn', {text});
-    } while (voice && version === epoch && !review);
+    } while (voice && version === epoch && !review && directory.hidden);
   } catch {
     if (version === epoch) indicateVoice('Local recognition is unavailable. Set up offline speech or type your request.');
   } finally {

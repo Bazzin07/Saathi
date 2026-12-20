@@ -29,20 +29,22 @@ final _hindi = RegExp(
 );
 final _mixed = RegExp(
   r'^(?:srinagar (?:ka|mein) )?(?:aaj ka |abhi ka )?'
-  r'(?:mausam|weather|temperature)(?: (?:batao|bataiye|dikhao|kaisa hai|kya hai))$',
+  r'(?:mausam|weather|temperature)(?: (?:batao|bataiye|dikhao|kaisa hai|kya hai))?$',
 );
 
 final class CurrentConditions {
-  CurrentConditions.fromJson(Map<String, dynamic> json)
-    : id = json['id'] as String,
-      validAt = DateTime.parse(json['valid_at'] as String),
-      checkedAt = DateTime.parse(json['checked_at'] as String),
-      temperature = _number(json['temperature_c'], -80, 65),
-      feelsLike = _number(json['feels_like_c'], -110, 90),
-      wind = _number(json['wind_kmh'], 0, 400),
-      english = _label(json['english']),
-      hindi = _label(json['hindi']),
-      code = json['code'] as int {
+  CurrentConditions.fromJson(
+    Map<String, dynamic> json, {
+    this.city = 'Srinagar',
+  }) : id = json['id'] as String,
+       validAt = DateTime.parse(json['valid_at'] as String),
+       checkedAt = DateTime.parse(json['checked_at'] as String),
+       temperature = _number(json['temperature_c'], -80, 65),
+       feelsLike = _number(json['feels_like_c'], -110, 90),
+       wind = _number(json['wind_kmh'], 0, 400),
+       english = _label(json['english']),
+       hindi = _label(json['hindi']),
+       code = json['code'] as int {
     if (!RegExp(r'^\d{13}$').hasMatch(id) ||
         code < 0 ||
         code > 99 ||
@@ -54,7 +56,13 @@ final class CurrentConditions {
     }
   }
 
-  final String id, english, hindi;
+  final String id, english, hindi, city;
+  String get hindiCity => city == 'Srinagar' ? 'श्रीनगर' : city;
+  bool freshAt(DateTime now) =>
+      !checkedAt.isBefore(now.subtract(const Duration(minutes: 45))) &&
+      !checkedAt.isAfter(now.add(const Duration(minutes: 5))) &&
+      !validAt.isBefore(now.subtract(const Duration(minutes: 45))) &&
+      !validAt.isAfter(now.add(const Duration(minutes: 5)));
   final DateTime validAt, checkedAt;
   final double temperature, feelsLike, wind;
   final int code;
@@ -76,13 +84,115 @@ final class CurrentConditions {
     return value;
   }
 
+  static const _fogCodes = {45, 48};
+  static const _freezingCodes = {56, 57, 66, 67};
+  static const _heavyRainCodes = {65, 82};
+  static const _snowCodes = {71, 73, 75, 77, 85, 86};
+  static const _stormCodes = {95, 96, 99};
+
+  bool get hasAdvisory =>
+      temperature <= 5 ||
+      feelsLike <= 5 ||
+      feelsLike <= temperature - 2 ||
+      wind >= 25 ||
+      _fogCodes.contains(code) ||
+      _freezingCodes.contains(code) ||
+      _heavyRainCodes.contains(code) ||
+      _snowCodes.contains(code) ||
+      _stormCodes.contains(code);
+
+  /// Model-estimate advisory only; never a cancellation or medical directive.
+  String? advisory(Language language) {
+    final notes = <String>[];
+    if (temperature <= 0 || feelsLike <= 0) {
+      notes.add(
+        language.pick(
+          'Freezing cold estimated — wear warm layers.',
+          'जमाने वाली ठंड का अनुमान है — गर्म कपड़े पहनें।',
+          'Freezing cold का अनुमान है — warm कपड़े पहनें।',
+        ),
+      );
+    } else if (temperature <= 5 || feelsLike <= 5) {
+      notes.add(
+        language.pick(
+          'Very cold estimated — keep warm layers handy.',
+          'काफ़ी ठंड का अनुमान है — गर्म कपड़े साथ रखें।',
+          'काफ़ी ठंड का अनुमान है — warm कपड़े साथ रखें।',
+        ),
+      );
+    } else if (feelsLike <= temperature - 2) {
+      notes.add(
+        language.pick(
+          'Feels colder than the air temperature.',
+          'हवा के तापमान से ज़्यादा ठंड महसूस हो रही है।',
+          'Air temperature से ज़्यादा ठंड महसूस हो रही है।',
+        ),
+      );
+    }
+    if (_stormCodes.contains(code)) {
+      notes.add(
+        language.pick(
+          'Thunderstorm estimated — check official IMD warnings.',
+          'गरज के साथ तूफ़ान का अनुमान है — मौसम विभाग की चेतावनी देखें।',
+          'Thunderstorm का अनुमान है — official IMD warnings देखें।',
+        ),
+      );
+    } else if (_freezingCodes.contains(code)) {
+      notes.add(
+        language.pick(
+          'Freezing rain estimated — watch for slippery paths.',
+          'जमने वाली बारिश का अनुमान है — फिसलन से बचें।',
+          'Freezing rain का अनुमान है — slippery paths से बचें।',
+        ),
+      );
+    } else if (_snowCodes.contains(code)) {
+      notes.add(
+        language.pick(
+          'Snow estimated — check official IMD warnings before heading out.',
+          'बर्फ़बारी का अनुमान है — निकलने से पहले मौसम विभाग की चेतावनी देखें।',
+          'Snow का अनुमान है — निकलने से पहले IMD warnings देखें।',
+        ),
+      );
+    } else if (_heavyRainCodes.contains(code)) {
+      notes.add(
+        language.pick(
+          'Heavy rain estimated — check official IMD warnings.',
+          'तेज़ बारिश का अनुमान है — मौसम विभाग की चेतावनी देखें।',
+          'Heavy rain का अनुमान है — IMD warnings देखें।',
+        ),
+      );
+    } else if (_fogCodes.contains(code)) {
+      notes.add(
+        language.pick(
+          'Fog estimated — visibility may be low.',
+          'कोहरे का अनुमान है — दिखने में दिक़्क़त हो सकती है।',
+          'Fog का अनुमान है — visibility कम हो सकती है।',
+        ),
+      );
+    }
+    if (wind >= 25) {
+      notes.add(
+        language.pick(
+          'Strong wind estimated.',
+          'तेज़ हवा का अनुमान है।',
+          'Strong wind का अनुमान है।',
+        ),
+      );
+    }
+    return notes.isEmpty ? null : notes.join(' ');
+  }
+
   String condition(Language language) => language.pick(english, hindi, hindi);
 
-  String summary(Language language) => language.pick(
-    'Open-Meteo estimates ${degrees(temperature)} in Srinagar. ${condition(language)}. It feels like ${degrees(feelsLike)}.',
-    'Open-Meteo के अनुमान में श्रीनगर में तापमान ${degrees(temperature)} है। ${condition(language)}। महसूस होने वाला तापमान ${degrees(feelsLike)} है।',
-    'Open-Meteo का Srinagar estimate ${degrees(temperature)} है। ${condition(language)}। Feels like ${degrees(feelsLike)}।',
-  );
+  String summary(Language language) {
+    final base = language.pick(
+      'Open-Meteo estimates ${degrees(temperature)} in $city. ${condition(language)}. It feels like ${degrees(feelsLike)}.',
+      'Open-Meteo के अनुमान में $hindiCity में तापमान ${degrees(temperature)} है। ${condition(language)}। महसूस होने वाला तापमान ${degrees(feelsLike)} है।',
+      'Open-Meteo का $city estimate ${degrees(temperature)} है। ${condition(language)}। Feels like ${degrees(feelsLike)}।',
+    );
+    final note = advisory(language);
+    return note == null ? base : '$base $note';
+  }
 
   static String degrees(double value) => '${_print(value)}°C';
   static String _print(double value) =>
@@ -98,7 +208,11 @@ Future<CurrentConditions?> loadCurrentConditions() async {
   if (origin == null ||
       origin.scheme != 'http' ||
       origin.userInfo.isNotEmpty ||
-      !const {'localhost', '127.0.0.1'}.contains(origin.host)) {
+      !{
+        'localhost',
+        '127.0.0.1',
+        if (!kIsWeb) '10.0.2.2',
+      }.contains(origin.host)) {
     return null;
   }
   final client = http.Client();
@@ -127,9 +241,10 @@ Future<CurrentConditions?> _readCurrent(http.Client client, Uri origin) async {
     if (bytes.length + part.length > 4096) return null;
     bytes.addAll(part);
   }
-  return CurrentConditions.fromJson(
+  final sample = CurrentConditions.fromJson(
     jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>,
   );
+  return sample.freshAt(DateTime.now()) ? sample : null;
 }
 
 /// The first typed attachment for a turn. Values and provenance travel together.
@@ -141,7 +256,6 @@ class WeatherCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final high = data.feelsLike <= data.temperature - 2;
     final sampled = _ist(data.validAt);
     final checked = _ist(data.checkedAt);
     return Semantics(
@@ -163,9 +277,9 @@ class WeatherCard extends StatelessWidget {
             children: [
               Text(
                 language.pick(
-                  'Srinagar weather',
-                  'श्रीनगर का मौसम',
-                  'Srinagar का मौसम',
+                  '${data.city} weather',
+                  '${data.hindiCity} का मौसम',
+                  '${data.city} का मौसम',
                 ),
                 style: text.titleMedium?.copyWith(
                   color: snow,
@@ -200,7 +314,7 @@ class WeatherCard extends StatelessWidget {
                     '${language.pick('Feels like', 'महसूस होता है', 'Feels like')} ${CurrentConditions.degrees(data.feelsLike)}',
                     style: text.bodyLarge?.copyWith(
                       color: snow,
-                      fontWeight: high ? FontWeight.bold : null,
+                      fontWeight: data.hasAdvisory ? FontWeight.bold : null,
                     ),
                   ),
                   Text(
@@ -209,16 +323,29 @@ class WeatherCard extends StatelessWidget {
                   ),
                 ],
               ),
-              if (high)
+              if (data.advisory(language) case final note?)
                 Padding(
-                  padding: const EdgeInsets.only(top: 9),
-                  child: Text(
-                    language.pick(
-                      'Feels colder than the air temperature.',
-                      'हवा के तापमान से ज़्यादा ठंड महसूस हो रही है।',
-                      'Air temperature से ज़्यादा ठंड महसूस हो रही है।',
+                  padding: const EdgeInsets.only(top: 10),
+                  child: DecoratedBox(
+                    key: const Key('weatherAdvisory'),
+                    decoration: BoxDecoration(
+                      color: const Color(0x3370c7ff),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0x8899e4ff)),
                     ),
-                    style: text.bodyMedium?.copyWith(color: glacier),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        note,
+                        style: text.bodyMedium?.copyWith(
+                          color: snow,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               const SizedBox(height: 12),
