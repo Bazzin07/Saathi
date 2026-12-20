@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saathi appointments</title>
+<style>
+body { margin: 0; background: #edf7fb; color: #172b45; font: 1.1rem system-ui, sans-serif; }
+main { max-width: 38rem; margin: 4rem auto; padding: 1.5rem; }
+section, form { margin: 1rem 0; background: white; border-radius: 1rem; padding: 1rem; }
+button, input, select { font: inherit; padding: .65rem; margin: .3rem 0; }
+button { background: #124468; color: white; border: 0; border-radius: .4rem; }
+button:disabled { opacity: .5; }
+input { width: 100%; box-sizing: border-box; }
+#reply { white-space: pre-line; min-height: 1.5rem; }
+</style>
+<script src="/speech.js" defer></script>
+<script src="/preview.js" defer></script>
+</head>
+<body><main>
+<h1>Saathi appointments</h1>
+<section>
+<label for="language">Voice language</label>
+<select id="language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="hinglish">Hinglish</option></select>
+<button id="mic">Start voice</button> <button id="setup">Set up offline speech</button> <button id="end" disabled>End</button>
+<p id="voice-state" role="status" hidden></p>
+<p id="reply" role="status">Tell Saathi where you’d like an appointment.</p>
+<button id="confirm" hidden>Confirm appointment</button>
+<button id="status">Check booking status</button>
+</section>
+<form id="chat">
+<label for="message">Appointment request</label>
+<input id="message" maxlength="500" required>
+<button>Send</button>
+</form>
+</main></body></html>

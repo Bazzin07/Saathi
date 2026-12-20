@@ -1,10 +1,14 @@
 // Saathi local preview: absolutely no remote browser speech fallback.
 (() => {
   let pendingListen;
+  let pendingSpeech;
   let pendingReply;
+  let resumeEpoch = 0;
   let playback;
   function stop() {
+    resumeEpoch++;
     if (pendingListen) pendingListen.cancel();
+    if (pendingSpeech) pendingSpeech.cancel();
     if (pendingReply) pendingReply();
   }
   function prepareReply() {
@@ -18,8 +22,18 @@
     }
   }
 
-  function playReply(bytes, onPlaybackStart) {
+  async function playReply(bytes, onPlaybackStart) {
     stop();
+    const epoch = resumeEpoch;
+    if (playback?.state === 'suspended' && typeof playback.resume === 'function') {
+      try {
+        await Promise.race([
+          playback.resume(),
+          new Promise(resolve => setTimeout(resolve, 250)),
+        ]);
+      } catch (_) {}
+      if (epoch !== resumeEpoch || document.hidden) return null;
+    }
     if (playback?.state !== 'running' || document.hidden) {
       return Promise.reject(new Error('Reply audio unavailable.'));
     }
@@ -112,7 +126,41 @@
         }).catch(() => settle('', false, 'Could not start local recognition; please type.'));
     });
   }
-  globalThis.saathiOfflineSpeech = {listen, stop, install, prepareReply, playReply};
+  async function speak(text, locale) {
+    stop();
+    if (!('speechSynthesis' in globalThis)) throw new Error('Local playback unavailable.');
+    const base = locale.split('-')[0].toLowerCase();
+    const local = speechSynthesis.getVoices().filter(
+      v => v.localService === true && v.lang.split('-')[0].toLowerCase() === base);
+    const exact = local.filter(v => v.lang.toLowerCase() === locale.toLowerCase());
+    const candidates = exact.length ? exact : local;
+    const voice = candidates.find(v => /premium|enhanced|natural/i.test(v.name)) ||
+      candidates.find(v => v.default) || candidates[0];
+    if (!voice) throw new Error('No installed offline voice for this language.');
+    return new Promise((resolve, reject) => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+      utterance.rate = 0.93;
+      let done = false;
+      const timer = setTimeout(() => settle(true, true), 45000);
+      function settle(cancel, bad) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (pendingSpeech?.cancel === cancelCall) pendingSpeech = undefined;
+        if (cancel) speechSynthesis.cancel();
+        if (bad) reject(new Error('Local playback unavailable.')); else resolve(null);
+      }
+      const cancelCall = () => settle(true, false);
+      pendingSpeech = { cancel: cancelCall };
+      utterance.onend = () => settle(false, false);
+      utterance.onerror = () => settle(false, true);
+      try { speechSynthesis.speak(utterance); } catch (_) { settle(false, true); }
+    });
+  }
+  if ('speechSynthesis' in globalThis) speechSynthesis.getVoices();
+  globalThis.saathiOfflineSpeech = {listen, speak, stop, install, prepareReply, playReply};
   globalThis.document?.addEventListener('visibilitychange', () => {
     if (document.hidden) stop();
   });
